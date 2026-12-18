@@ -1,13 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { createFederation, protocol } from "../../src/index.js";
+import { createFederation, protocol, type ArchiveSource, type Transfer } from "../../src/index.js";
 import { collect } from "../../src/streams.js";
+import { memorySource } from "../../src/testing/index.js";
+import { archivePolicy, TestArchives } from "../archive-adapter.js";
 import { address, config, eventually, message } from "../helpers.js";
 import { publicNetwork } from "../public-network.js";
 
@@ -19,7 +21,7 @@ async function port() {
   return result;
 }
 test(
-  "real Tor identity verification supports direct delivery and either-side Tor-only participation",
+  "real Tor keeps messages on onion services and supports direct archives and either-side Tor-only participation",
   { timeout: 300_000 },
   async (t) => {
     const binary = process.env.TOR_BINARY;
@@ -79,10 +81,14 @@ test(
     ]);
     const onionA = `http://${hostA.trim()}`,
       onionB = `http://${hostB.trim()}`;
+    const senderHost = config("a");
+    const receiverHost = config("b");
+    const policy = archivePolicy();
+    const store = new TestArchives();
     let received = 0;
     const a = createFederation({
-      storage: config("a").storage,
-      handlers: { authorization: config("a").authorization },
+      storage: senderHost.storage,
+      handlers: { authorization: policy.authorization, proofs: policy.proofs },
       tor: {
         onionService: onionA,
         socksProxy: { host: "127.0.0.1", port: socks },
@@ -91,7 +97,7 @@ test(
       },
     });
     const b = createFederation({
-      storage: config("b").storage,
+      storage: Object.assign(receiverHost.storage, { archives: store }),
       tor: {
         onionService: onionB,
         socksProxy: { host: "127.0.0.1", port: socks },
@@ -99,8 +105,9 @@ test(
         bootstrap: [{ onionService: onionA }],
       },
       handlers: {
-        authorization: config("b").authorization,
-        routes: config("b").routes,
+        authorization: policy.authorization,
+        routes: receiverHost.routes,
+        archives: store,
         messages: {
           async receive(stream) {
             await collect(stream, 256 * 1024);
@@ -115,11 +122,7 @@ test(
     await Promise.all([a.start(), b.start()]);
     const target = await address();
     await b.addresses.register(target.record);
-    const waitForTransfer = async (
-      transfer: Awaited<ReturnType<typeof a.messages.send>>,
-      phase: string,
-      timeoutMs: number,
-    ) => {
+    const waitForTransfer = async (transfer: Transfer, phase: string, timeoutMs: number) => {
       try {
         const result = await transfer.wait({ signal: AbortSignal.timeout(timeoutMs) });
         assert.equal(result.status, "completed", phase);
@@ -149,15 +152,69 @@ test(
     };
     const directMessages = () =>
       network.requests.filter((req) => req.path === protocol.messagePath).length;
+    const archiveRoundTrip = async (phase: string, direct: boolean) => {
+      const boundary = network.requests.length;
+      const data = Buffer.alloc(64 * 1024 + 37, 21);
+      const info = {
+        byteLength: data.length,
+        sha256: createHash("sha256").update(data).digest("base64url"),
+      };
+      const input: ArchiveSource = {
+        ...memorySource(data),
+        archive: {
+          id: `live-archive-${phase}`,
+          locator: protocol.archiveGatewayLocator(`live-archive-${phase}`, onionB),
+        },
+        expectedRevision: null,
+        async describe() {
+          return info;
+        },
+      };
+      const upload = await a.archives.send(target.address, input);
+      await waitForTransfer(upload, `${phase}: archive upload`, 60_000);
+      assert.deepEqual(store.data.get(input.archive.id)?.data, data);
+      const wanted = data.subarray(123, 123 + 8197);
+      let readBytes: Uint8Array | undefined;
+      const read = await a.archives.read(
+        target.address,
+        input.archive,
+        {
+          async receive(stream) {
+            readBytes = await collect(stream, wanted.length);
+          },
+        },
+        undefined,
+        {
+          expectedInfo: info,
+          range: { offset: 123, length: wanted.length },
+          expectedRangeSha256: createHash("sha256").update(wanted).digest("base64url"),
+        },
+      );
+      await waitForTransfer(read, `${phase}: archive range download`, 60_000);
+      assert.deepEqual(Buffer.from(readBytes!), wanted);
+      const directPaths = network.requests
+        .slice(boundary)
+        .filter((req) => req.transport === "direct")
+        .map((req) => req.path)
+        .sort();
+      assert.deepEqual(
+        directPaths,
+        direct ? ["/federation/v1/archive/object", "/federation/v1/archive/object/read"] : [],
+        `${phase}: only archive bytes may use HTTPS when both peers enable it`,
+      );
+    };
     await send(102, "Both nodes direct-enabled");
-    assert.equal(directMessages(), 1, "Both enabled peers should exchange the envelope over HTTPS");
+    assert.equal(directMessages(), 0, "Direct-enabled peers must keep messages on Tor");
+    await archiveRoundTrip("both-direct-enabled", true);
     a.network.configure({ enabled: false });
     await send(103, "Sender Tor-only");
-    assert.equal(directMessages(), 1, "A Tor-only sender must not send over HTTPS");
+    assert.equal(directMessages(), 0, "A Tor-only sender must not send messages over HTTPS");
+    await archiveRoundTrip("sender-tor-only", false);
     a.network.configure({ enabled: true, directOrigin: directA });
     b.network.configure({ enabled: false });
     await send(104, "Receiver Tor-only");
-    assert.equal(directMessages(), 1, "A Tor-only receiver must remain reachable through Tor");
+    assert.equal(directMessages(), 0, "A Tor-only receiver must remain reachable through Tor");
+    await archiveRoundTrip("receiver-tor-only", false);
     await eventually(() => received === 4, 10_000);
   },
 );

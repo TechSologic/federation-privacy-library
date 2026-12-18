@@ -4,7 +4,7 @@
 
 Give your apps private, federated communication. Federation Privacy Library is
 a TypeScript library project for decentralized address discovery, messaging,
-and resumable encrypted archive transfers over Tor, with pluggable storage and
+and resumable encrypted archive transfers over the onion network, with pluggable storage and
 authorization.
 
 The goal is to let independently operated applications communicate through the
@@ -111,7 +111,7 @@ await federation.stop();
 `storage`, `handlers`, and `tor` above are application configuration, not implicit
 production defaults. `destinationIdentity`, `encryptedMessage`, and `operationId`
 come from your application's address and outbox flow. A host queue integration
-supplies bounded Tor `transport` providers. These serve host queues; they do not
+supplies bounded `transport` providers for the onion network. These serve host queues; they do not
 replace the built-in runtime's SOCKS connector. See the
 [capability matrix](docs/using-library/architecture.md#capability-matrix) and
 [provider contracts](docs/using-library/runtime.md).
@@ -162,11 +162,11 @@ the application; the federation transports their encrypted data.
 
 ## Privacy And Independent Operation
 
-Federation traffic uses Tor onion services by default. Optional
+Federation traffic uses onion services by default. Optional
 [Direct Networking](docs/using-library/direct-networking.md) uses HTTPS for archive bytes, including large message attachments, using the
-endpoint learned from ordinary Tor responses. DHT, lookup and messages stay on Tor.
+endpoint learned from ordinary responses over the onion network. DHT, lookup and messages stay on the onion network.
 Direct networking reveals network metadata and domain/onion linkage.
-Tor provides network-layer privacy;
+The onion network provides network-layer privacy;
 it does not replace content encryption, recipient-key verification, or access
 control. Applications supply already-encrypted content, and peers remain
 untrusted. Traffic timing, sizes, and application behavior still matter to
@@ -185,7 +185,7 @@ and developer documentation links point to the source repository.
 - [Architecture](docs/using-library/architecture.md): components, public provider
   interfaces, integration paths and operation flows.
 - [Using the library](docs/using-library/README.md): build applications with the
-  public API, storage and handler providers, Tor integration and privacy guidance.
+  public API, storage and handler providers, onion network integration and privacy guidance.
 - [Developing the library](https://github.com/TechSologic/federation-privacy-library/blob/main/docs/developing-library/README.md): change the
   implementation, understand its design, run checks, contribute and prepare releases.
 

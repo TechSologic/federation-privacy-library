@@ -6,7 +6,7 @@ Then choose the stream that matches your work:
 
 | Audience                                   | Start here                                             | Covers                                                                         |
 | ------------------------------------------ | ------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| Building an application with the library   | [Using the library](using-library/README.md)           | Public API, providers, Tor integration, lifecycle and privacy responsibilities |
+| Building an application with the library   | [Using the library](using-library/README.md)           | Public API, providers, onion network integration, lifecycle and privacy responsibilities |
 | Changing or maintaining the library itself | [Developing the library](https://github.com/TechSologic/federation-privacy-library/blob/main/docs/developing-library/README.md) | Development, architecture, security, testing, contribution and releases        |
 
 The API is experimental. These guides describe the implemented library and its

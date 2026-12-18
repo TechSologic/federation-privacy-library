@@ -1,7 +1,7 @@
 # Architecture
 
 Federation Privacy Library connects independently operated applications through
-address discovery and encrypted transfers over Tor, with optional direct HTTPS
+address discovery and encrypted transfers over the onion network, with optional direct HTTPS
 between opted-in peers. Applications construct one
 `Federation` with `createFederation(configuration)`. The library owns protocol
 validation, discovery, publication, delivery scheduling, and transfer lifecycle.
@@ -27,7 +27,7 @@ flowchart TB
   Runtime --> Atomic[Application atomic storage provider]
   Runtime --> Handlers[Application receivers, authorization and proofs]
   Host --> Stores[Application lookup, publication and delivery stores]
-  Host --> Transport[Application Tor transport providers]
+  Host --> Transport[Application onion transport providers]
   Runtime -->|SOCKS5 connector| Tor[External Tor process]
   Transport --> Tor
   Tor <-->|Onion traffic| Peers[Remote federation peers]
@@ -57,9 +57,9 @@ Tor configuration. Application transport providers serve the host queue path;
 they do not replace the built-in runtime's SOCKS connector.
 
 [Direct Networking](direct-networking.md) selects HTTPS only for archive bytes.
-The library learns endpoints from existing Tor responses; clients and signed
+The library learns endpoints from existing responses over the onion network; clients and signed
 address records remain unchanged. DHT, address/key lookup, messages and archive
-controls always use Tor; no capability probe occurs.
+controls always use the onion network; no capability probe occurs.
 
 ## Public Entry Points
 
@@ -79,7 +79,7 @@ coordinators, resolvers and workers are assembled by the facade.
 These providers must implement the [atomic storage contract](runtime.md#construction-and-storage).
 
 **Host queue integration:** supply lookup/publication/delivery capabilities and
-bounded Tor transports. This path uses the host's queue and inbound listener.
+bounded onion transports. This path uses the host's queue and inbound listener.
 It does not provide the built-in runtime's registrations or transfer handles.
 
 | Operations                                                 | Required capabilities                                                               |
@@ -130,7 +130,7 @@ under `storage`, `handlers`, and `transport`.
 | `AddressRouteProofProvider`             | Publishing a Receive Address route                                               | Have the address-owning client verify and sign the exact route; never expose its private validation key   |
 | `LookupStorage` / publication stores  | Resolving destinations and publishing host records                               | Bounded persistent records, trusted local publication intent, optional fenced claims and repair scheduling                       |
 | `FederationDeliveryQueue`               | Submitting and retrying host deliveries                                          | Durable bounded idempotent enqueue and conditional queue transitions                                     |
-| `FederationTransportProvider`           | Host lookup and delivery I/O                                                     | Bounded Tor requests, allowed endpoints, response limits and cancellation                                |
+| `FederationTransportProvider`           | Host lookup and delivery I/O                                                     | Bounded requests over the onion network, allowed endpoints, response limits and cancellation                                |
 | `FederationDeliveryStatusSink`          | Reporting host delivery outcomes                                                 | Await application state updates; handle retries without assuming a cross-store transaction               |
 | `TransferListener` / `handlers.onEvent` | Observing state and aggregate diagnostics                                        | Best-effort observation; query transfer state for authoritative results                                  |
 
@@ -216,7 +216,7 @@ sequenceDiagram
   App->>Sender: messages.send(destination, source, listener, options)
   Sender->>Outbox: Persist exact envelope and transfer
   Sender-->>App: Transfer handle
-  Sender->>Remote: Deliver through Tor; retry exact bytes as needed
+  Sender->>Remote: Deliver through the onion network; retry exact bytes as needed
   Remote->>Ingress: Persist ingress before acknowledgement
   Remote-->>Sender: Generic custody acknowledgement
   Sender->>Outbox: Record completed transfer
@@ -250,7 +250,7 @@ sequenceDiagram
   App->>Sender: archives.send(destination, source, listener, options)
   Sender-->>App: Persisted transfer handle
   Sender->>Source: Reopen ciphertext and obtain client-authorized proofs
-  Sender->>Remote: Stream encrypted object or multipart intervals through Tor
+  Sender->>Remote: Stream encrypted object or multipart intervals through the onion network
   Remote->>Remote: Verify required proofs and application authority
   Remote->>Store: Stage intervals using cancellation signal and storage fence
   Remote->>Store: Reread staging and verify encrypted length/digests

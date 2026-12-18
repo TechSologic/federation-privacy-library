@@ -5,12 +5,12 @@ encryption, client-held keys, recipient verification and access policy. Onion
 endpoint authentication and endpoint custody do not grant content authority or
 prove that a recipient received or read a message.
 
-## Tor And Diagnostics
+## Onion Routing And Diagnostics
 
-Operate Tor separately. When providing a transport, enforce finite I/O budgets,
+Run the onion client separately. When providing a transport, enforce finite I/O budgets,
 permitted endpoints and response bounds. Direct HTTPS requires explicit opt-in
-and an endpoint learned from that peer over Tor; Tor-only mode never contacts
-direct endpoints. Do not follow redirects. Tor does not remove timing, size or
+and an endpoint learned from that peer over the onion network; onion-only mode never contacts
+direct endpoints. Do not follow redirects. Anonymous routing does not remove timing, size or
 application behavior signals.
 
 [Direct Networking](direct-networking.md) links a public HTTPS domain to the

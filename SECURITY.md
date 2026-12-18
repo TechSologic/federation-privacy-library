@@ -37,7 +37,7 @@ replay protection failures, unintended identifying metadata, integrity failures,
 unsafe partial-archive visibility, lost durable work, and unbounded resource use.
 
 The ability to send encrypted bytes does not by itself establish application
-security or anonymity. Tor is a transport boundary; content encryption and
+security or anonymity. The onion network is a transport boundary; content encryption and
 application authorization remain separate responsibilities.
 
 ## Response And Disclosure
