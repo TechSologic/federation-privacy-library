@@ -85,3 +85,28 @@ jobs:
           npm publish .release/package.tgz --access public
           --tag "$NPM_DIST_TAG" --ignore-scripts
           --registry https://registry.npmjs.org
+
+  # Allow retrying a dist-tag permission failure without republishing the package.
+  update-next:
+    needs: [validate, publish]
+    if: >-
+      needs.publish.result == 'success' &&
+      needs.validate.outputs.dist-tag == 'latest' && contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - run: npm install --global npm@11.21.0
+      - name: Keep next aligned when a prerelease becomes the default
+        run: |
+          package=@techsologic/federation-privacy-library
+          version="${GITHUB_REF_NAME#v}"
+          test "$(npm view "$package@latest" version --prefer-online)" = "$version"
+          npm dist-tag add "$package@$version" next

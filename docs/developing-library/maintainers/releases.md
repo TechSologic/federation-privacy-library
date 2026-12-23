@@ -22,8 +22,9 @@ or repository settings.
   documentation links, and runs the packaged offline example.
 - The publishing job downloads that same tarball and uses OIDC. It does not rebuild
   the library or run package lifecycle scripts.
-- Prerelease versions publish under `next`; versions without a prerelease suffix
-  publish under `latest`. A package marked `private: true` cannot be published.
+- Prereleases default to `next`. The explicit exception in `scripts/check-release.mjs`
+  publishes `0.1.0-beta.5` under `latest` and then updates `next` to the same version.
+  Stable releases publish under `latest`. A package marked `private: true` cannot be published.
 
 Live Tor, production adapters and consumer interoperability require their own
 validation. Library checks do not establish those guarantees.
@@ -71,7 +72,8 @@ Complete the [repository setup checklist](repository-setup.md), then verify:
    environment rules required for the intended tags.
 3. The package's trusted publisher for organization `TechSologic`, repository
    `federation-privacy-library`, workflow `release.yml`, and environment `npm`,
-   with permission to publish.
+   with permission to publish. Updating `next` after publishing a prerelease under
+   `latest` also requires **Allow npm dist-tag** on this trusted publisher.
 4. The manual workflow's artifact, metadata and validation results.
 5. The repository publishing variable, enabled only when the preceding settings
    and release review are complete.

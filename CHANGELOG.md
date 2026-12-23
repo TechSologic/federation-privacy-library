@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.0-beta.5
+
 - Order equal-priority route targets by ASCII service URL and delivery path so signed bytes are independent of the system locale.
 - Include the branding and official-release policy in the npm package.
 

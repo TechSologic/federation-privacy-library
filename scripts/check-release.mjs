@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const repository = "TechSologic/federation-privacy-library";
 const packageName = "@techsologic/federation-privacy-library";
+// Only this reviewed prerelease is the default install. Future betas return to next.
+const latestPrerelease = "0.1.0-beta.5";
 // Build metadata is deliberately excluded: every release has one unambiguous npm version.
 const versionPattern =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
@@ -45,7 +47,7 @@ export function releaseMetadata(manifest, lock, env = {}) {
   }
   return {
     version: manifest.version,
-    dist_tag: match[4] ? "next" : "latest",
+    dist_tag: match[4] && manifest.version !== latestPrerelease ? "next" : "latest",
     publish: requested,
   };
 }

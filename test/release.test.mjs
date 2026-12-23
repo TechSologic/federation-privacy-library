@@ -32,9 +32,12 @@ test("release stays disabled by default, including after package private is remo
   assert.equal(releaseMetadata(manifest, lock, env).publish, false);
 });
 
-test("tagged prereleases use next and stable versions use latest", () => {
+test("only the selected beta and stable versions publish to latest", () => {
   for (const [version, channel] of [
     ["0.1.0-alpha.1", "next"],
+    ["0.1.0-beta.4", "next"],
+    ["0.1.0-beta.5", "latest"],
+    ["0.1.0-beta.6", "next"],
     ["1.0.0-rc.2", "next"],
     ["1.0.0", "latest"],
   ]) {
