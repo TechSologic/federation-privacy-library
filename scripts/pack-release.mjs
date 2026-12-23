@@ -39,6 +39,7 @@ const documents = new Set([
   "README.md",
   "CHANGELOG.md",
   "SECURITY.md",
+  "TRADEMARKS.md",
   "SUPPORT.md",
   "docs/README.md",
   "docs/using-library/README.md",

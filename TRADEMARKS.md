@@ -29,7 +29,7 @@ software license without official-release status.
 ## Continuity And Contact
 
 Official stewardship follows the documented
-[succession process](GOVERNANCE.md#succession-after-permanent-cessation).
+[succession process](https://github.com/TechSologic/federation-privacy-library/blob/main/GOVERNANCE.md#succession-after-permanent-cessation).
 Trademark rights, repository access, and release credentials require their
 own authorized arrangements; this document does not transfer them.
 

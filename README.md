@@ -210,7 +210,7 @@ distinction between the software license, contributor terms, and branding.
 
 TechSologic Inc. stewards the project and controls official releases.
 [Governance](https://github.com/TechSologic/federation-privacy-library/blob/main/GOVERNANCE.md), [maintainer responsibilities](https://github.com/TechSologic/federation-privacy-library/blob/main/MAINTAINERS.md), and
-[official-release policy](https://github.com/TechSologic/federation-privacy-library/blob/main/TRADEMARKS.md) describe that role. Project stewardship
+[official-release policy](TRADEMARKS.md) describe that role. Project stewardship
 does not confer control over independently operated federation participants.
 
 ## Project Resources

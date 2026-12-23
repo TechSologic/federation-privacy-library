@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Include the branding and official-release policy in the npm package.
+
 ## 0.1.0-beta.4
 
 - Keep DHT discovery, address/key lookup, messages and archive controls on Tor;
