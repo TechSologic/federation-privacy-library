@@ -33,6 +33,27 @@ const keys = ml_dsa65.keygen(new Uint8Array(32).fill(7));
 const validationKey = Buffer.from(keys.publicKey).toString("base64url");
 const validationFingerprint = fingerprint(validationKey, true);
 
+test("route signing bytes use ASCII order for equal priorities in every locale", (t) => {
+  const first = { ...target, onionService: `http://ch${"a".repeat(54)}.onion` };
+  const second = { ...target, onionService: `http://da${"a".repeat(54)}.onion` };
+  const route: AddressRouteAuthorizationInput = {
+    type: "unolock.receive.route.v1",
+    recordKey: addressHash,
+    targets: [second, first],
+    issuedAt: 1,
+    expiresAt: 0,
+    nonce: newAddressRouteNonce(),
+    validationKey,
+  };
+  const expected = addressRouteSigningBytes(route);
+  const czech = new Intl.Collator("cs");
+  t.mock.method(String.prototype, "localeCompare", function (this: string, other: string) {
+    return czech.compare(String(this), other);
+  });
+  assert.deepEqual(addressRouteSigningBytes(route), expected);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(expected))[3], [first, second]);
+});
+
 function authorizedValue(
   targets: ReceiveLookupTarget[] = [fallback, target, { ...target, priority: 3 }],
 ): FederationDeliveryLookupResolution {

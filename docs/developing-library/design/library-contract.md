@@ -50,6 +50,11 @@ it across restarts without expiry or eviction. A different onion service require
 a new address. DHT changes, delivery failure and expired replica leases never
 authorize replacing a known binding.
 
+Route authorization orders distinct targets by ascending numeric priority,
+then by ASCII service URL and delivery path. Both names use the validated
+ASCII alphabet. Signers and readers use this order regardless of the system
+locale. A single target retains its original representation.
+
 A destination's public encryption and validation keys must match its address
 commitments. Bootstrap peers and routing hints supply introductions, not identity
 authority. Lookup distinguishes a completed absence from temporary unavailability.

@@ -233,6 +233,11 @@ export function decodeLookupValue(value: Uint8Array): unknown {
   return JSON.parse(new TextDecoder().decode(value));
 }
 
+// The validated service URLs and delivery paths are ASCII. Their order is signed.
+function compareAscii(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function normalizeReceiveLookupTargets(
   targets: ReceiveLookupTarget[],
 ): ReceiveLookupTarget[] {
@@ -276,7 +281,7 @@ export function normalizeReceiveLookupTargets(
   return normalized.sort(
     (left, right) =>
       left.priority - right.priority ||
-      left.onionService.localeCompare(right.onionService) ||
-      left.deliveryPath.localeCompare(right.deliveryPath),
+      compareAscii(left.onionService, right.onionService) ||
+      compareAscii(left.deliveryPath, right.deliveryPath),
   );
 }
