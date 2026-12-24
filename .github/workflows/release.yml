@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+      - "promote-latest-v0.1.0-beta.6"
   workflow_dispatch:
 
 permissions:
@@ -110,3 +111,38 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           test "$(npm view "$package@latest" version --prefer-online)" = "$version"
           npm dist-tag add "$package@$version" next
+
+  promote-latest:
+    needs: validate
+    if: >-
+      github.event_name == 'push' &&
+      github.ref == 'refs/tags/promote-latest-v0.1.0-beta.6' &&
+      github.repository == 'TechSologic/federation-privacy-library' &&
+      vars.NPM_PUBLISH_ENABLED == 'true' &&
+      needs.validate.outputs.publish == 'false'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
+      - run: npm install --global npm@11.21.0
+      - name: Promote the verified beta.6 tarball without republishing
+        env:
+          VALIDATED_SHA256: ${{ needs.validate.outputs.package-sha256 }}
+        run: |
+          package=@techsologic/federation-privacy-library
+          version=0.1.0-beta.6
+          test "$VALIDATED_SHA256" = 36ff4c16156782b43656cfd2092b13c73719d6603cc1e29a9e78c5d7a2b3fb37
+          file=$(npm pack "$package@$version" --ignore-scripts --prefer-online --silent)
+          echo "$VALIDATED_SHA256  $file" | sha256sum --check --strict
+          test "$(npm view "$package@next" version --prefer-online)" = "$version"
+          current=$(npm view "$package@latest" version --prefer-online)
+          if [ "$current" = "$version" ]; then exit 0; fi
+          test "$current" = 0.1.0-beta.5
+          npm dist-tag add "$package@$version" latest

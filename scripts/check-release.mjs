@@ -32,11 +32,13 @@ export function releaseMetadata(manifest, lock, env = {}) {
     throw new Error("The package private field must be boolean when present.");
   }
   const tagged = env.GITHUB_REF_TYPE === "tag";
-  if (tagged && env.GITHUB_REF_NAME !== `v${manifest.version}`) {
+  const promotion =
+    manifest.version === "0.1.0-beta.6" && env.GITHUB_REF_NAME === "promote-latest-v0.1.0-beta.6";
+  if (tagged && !promotion && env.GITHUB_REF_NAME !== `v${manifest.version}`) {
     throw new Error("Release tag must exactly match v followed by the package version.");
   }
   const requested =
-    env.NPM_PUBLISH_ENABLED === "true" && env.GITHUB_EVENT_NAME === "push" && tagged;
+    env.NPM_PUBLISH_ENABLED === "true" && env.GITHUB_EVENT_NAME === "push" && tagged && !promotion;
   if (requested && manifest.private === true) {
     throw new Error(
       "Publishing is enabled, but package.json is still private. Prepare a release first.",

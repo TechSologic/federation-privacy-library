@@ -52,6 +52,16 @@ test("only the selected beta and stable versions publish to latest", () => {
   }
 });
 
+test("the beta.6 promotion tag cannot publish a package", () => {
+  const { manifest, lock, env } = fixture("0.1.0-beta.6");
+  manifest.private = false;
+  env.NPM_PUBLISH_ENABLED = "true";
+  env.GITHUB_REF_NAME = "promote-latest-v0.1.0-beta.6";
+  assert.equal(releaseMetadata(manifest, lock, env).publish, false);
+  env.GITHUB_REF_NAME = "promote-latest-v0.1.0-beta.7";
+  assert.throws(() => releaseMetadata(manifest, lock, env), /Release tag/);
+});
+
 test("manual runs and branch pushes cannot publish even when enabled", () => {
   const { manifest, lock, env } = fixture();
   manifest.private = false;
