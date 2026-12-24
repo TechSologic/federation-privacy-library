@@ -1,6 +1,6 @@
 {
   "name": "@techsologic/federation-privacy-library",
-  "version": "0.1.0-beta.5",
+  "version": "0.1.0-beta.6",
   "type": "module",
   "description": "Federated address discovery and encrypted data transport.",
   "license": "AGPL-3.0-only",
@@ -63,7 +63,7 @@
     "typescript": "5.9.3"
   },
   "dependencies": {
-    "@noble/post-quantum": "0.6.1",
+    "@noble/post-quantum": "0.8.0",
     "@types/node": "22.20.5"
   }
 }

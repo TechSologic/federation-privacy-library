@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.0-beta.6
+
+- Use `@noble/post-quantum` 0.8.0 to verify ML-DSA address route signatures.
+
 ## 0.1.0-beta.5
 
 - Order equal-priority route targets by ASCII service URL and delivery path so signed bytes are independent of the system locale.
