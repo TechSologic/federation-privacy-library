@@ -634,11 +634,11 @@ export class Archives implements C.ArchiveApi {
     const info = await source.describe();
     if (info.byteLength !== job.info!.byteLength || info.sha256 !== job.info!.sha256)
       fail("invalid-data", "Reopened archive source changed");
-    const sums = await digest(await source.open({ signal }), info.byteLength, signal);
-    if (sums.sha256 !== info.sha256) fail("invalid-data", "Archive source digest mismatch");
     // Multipart keeps large creates/replacements invisible until conditional completion.
     if (info.byteLength > partBytes)
-      return this.sendMultipart(id, endpoint, source, job, sums.md5, options, signal, progress);
+      return this.sendMultipart(id, endpoint, source, job, options, signal, progress);
+    const sums = await digest(await source.open({ signal }), info.byteLength, signal);
+    if (sums.sha256 !== info.sha256) fail("invalid-data", "Archive source digest mismatch");
     const contentSha256 = Buffer.from(info.sha256, "base64url").toString("hex");
     const request = {
       archiveID: job.archive.id,
@@ -708,7 +708,6 @@ export class Archives implements C.ArchiveApi {
     endpoint: string,
     source: C.DataSource<C.ArchiveInfo>,
     job: ArchiveJob,
-    md5: string,
     options: C.ArchiveRequestOptions,
     signal: AbortSignal,
     progress: (bytes: number, total: number) => void,
@@ -716,6 +715,19 @@ export class Archives implements C.ArchiveApi {
     const state = this.host.state;
     const info = job.info!;
     let saved = await state.get<SendSession>("archive-outgoing", id);
+    if (saved && saved.value.endpoint !== endpoint)
+      fail("unavailable", "The active upload belongs to a different endpoint", true);
+    const acknowledged = saved?.value.parts.reduce((n, p) => n + p.size, 0) ?? 0;
+    integer(acknowledged, 0, info.byteLength);
+    // Recheck the whole source on every attempt, but only prepare digests for
+    // remaining parts. Keep the digest table local to this attempt.
+    const { md5, sha256, parts } = await digest(
+      await source.open({ signal }),
+      info.byteLength,
+      signal,
+      acknowledged,
+    );
+    if (sha256 !== info.sha256) fail("invalid-data", "Archive source digest mismatch");
     if (!saved) {
       const request = {
         archiveID: job.archive.id,
@@ -750,15 +762,12 @@ export class Archives implements C.ArchiveApi {
       if (!revision) fail("conflict", "Upload session changed");
       saved = { revision, value };
     }
-    if (saved.value.endpoint !== endpoint)
-      fail("unavailable", "The active upload belongs to a different endpoint", true);
-    let offset = saved.value.parts.reduce((n, p) => n + p.size, 0);
-    progress(offset, info.byteLength);
-    for (let number = saved.value.parts.length + 1; offset < info.byteLength; number++) {
+    progress(acknowledged, info.byteLength);
+    for (const sums of parts) {
       signal.throwIfAborted();
-      const length = Math.min(partBytes, info.byteLength - offset);
+      const number = saved.value.parts.length + 1;
+      const { offset, length } = sums;
       const range = { offset, length };
-      const sums = await digest(await source.open({ signal, range }), length, signal);
       const request = {
         archiveID: job.archive.id,
         uploadId: saved.value.uploadId,
@@ -813,7 +822,6 @@ export class Archives implements C.ArchiveApi {
       const revision = await state.put("archive-outgoing", id, saved.revision, value);
       if (!revision) fail("conflict", "Upload progress changed");
       saved = { revision, value };
-      offset += length;
     }
     const request = {
       archiveID: job.archive.id,
@@ -1477,13 +1485,29 @@ function hashThrough(stream: C.ByteStream, algorithm: string, signal: AbortSigna
     },
   };
 }
+function archiveHashes() {
+  const md5 = createHash("md5");
+  const sha256 = createHash("sha256");
+  return {
+    update(bytes: Uint8Array) {
+      md5.update(bytes);
+      sha256.update(bytes);
+    },
+    finish() {
+      return { md5: md5.digest("base64"), sha256: sha256.digest("base64url") };
+    },
+  };
+}
+
 async function digest(
   stream: C.ByteStream,
   length: number,
   signal: AbortSignal,
-): Promise<{ md5: string; sha256: string }> {
-  const md5 = createHash("md5");
-  const sha256 = createHash("sha256");
+  partOffset = length,
+) {
+  const whole = archiveHashes();
+  const parts: Array<C.ByteRange & { md5: string; sha256: string }> = [];
+  let part: ReturnType<typeof archiveHashes> | undefined;
   const reader = stream.getReader();
   let received = 0;
   const abort = () => {
@@ -1496,13 +1520,24 @@ async function digest(
       const item = await reader.read();
       signal.throwIfAborted();
       if (item.done) break;
+      const start = received;
       if (!(item.value instanceof Uint8Array) || (received += item.value.length) > length)
         fail("invalid-data", "Archive source length mismatch");
-      md5.update(item.value);
-      sha256.update(item.value);
+      whole.update(item.value);
+      // Source chunks can straddle the resume offset and any number of part
+      // boundaries. Hash views synchronously and retain only the final digests.
+      while (partOffset < received) {
+        part ??= archiveHashes();
+        const end = Math.min(partOffset + partBytes, length);
+        part.update(item.value.subarray(Math.max(0, partOffset - start), end - start));
+        if (received < end) break;
+        parts.push({ offset: partOffset, length: end - partOffset, ...part.finish() });
+        partOffset = end;
+        part = undefined;
+      }
     }
     if (received !== length) fail("invalid-data", "Archive source length mismatch");
-    return { md5: md5.digest("base64"), sha256: sha256.digest("base64url") };
+    return { ...whole.finish(), parts };
   } finally {
     signal.removeEventListener("abort", abort);
     await reader.cancel().catch(() => {});

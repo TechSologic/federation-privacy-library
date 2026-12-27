@@ -9,6 +9,7 @@ import {
   canonical,
   document,
   gatewayLocator,
+  partBytes,
   readDocument,
   shaHex,
 } from "../../src/protocol/archives.js";
@@ -131,6 +132,69 @@ test(
     assert.equal((await bad.wait({ signal: AbortSignal.timeout(8000) })).status, "failed");
   },
 );
+test(
+  "multipart send scans once across uneven chunks and opens each range once",
+  { timeout: 15000 },
+  async (t) => {
+    const { a, target, store } = await pair(t);
+    const data = new Uint8Array(partBytes + 137).fill(42);
+    data.fill(17, partBytes);
+    const input = source(data);
+    const opens: Array<{ offset: number; length: number } | undefined> = [];
+    const measured: ArchiveSource = {
+      ...input,
+      async open(options) {
+        opens.push(options.range);
+        if (options.range) return input.open(options);
+        // Source chunks deliberately straddle the wire part boundary.
+        let offset = 0;
+        return new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (offset >= data.length) return controller.close();
+            const end = Math.min(offset + 65_537, data.length);
+            controller.enqueue(data.subarray(offset, end));
+            offset = end;
+          },
+        });
+      },
+    };
+    const transfer = await a.archives.send(target.address, measured);
+    assert.equal((await transfer.wait({ signal: AbortSignal.timeout(10000) })).status, "completed");
+    assert.equal(store.commits, 1);
+    assert.ok(Buffer.from(data).equals(store.data.get(input.archive.id)!.data));
+    assert.deepEqual(opens, [
+      undefined,
+      { offset: 0, length: partBytes },
+      { offset: partBytes, length: 137 },
+    ]);
+  },
+);
+
+test(
+  "a range that changes after the multipart scan cannot be committed",
+  { timeout: 15000 },
+  async (t) => {
+    const { a, target, store, policy } = await pair(t);
+    const original = source(new Uint8Array(partBytes + 1).fill(42));
+    const changed: ArchiveSource = {
+      ...original,
+      async open(options) {
+        if (options.range?.offset === partBytes) {
+          return memorySource(Uint8Array.of(17)).open({ signal: options.signal });
+        }
+        return original.open(options);
+      },
+    };
+    const transfer = await a.archives.send(target.address, changed);
+    assert.equal((await transfer.wait({ signal: AbortSignal.timeout(10_000) })).status, "failed");
+    assert.equal(store.commits, 0);
+    assert.equal(
+      policy.proofRequests.some((p) => p.operation === "multipart-complete"),
+      false,
+    );
+  },
+);
+
 test(
   "multipart upload retries parts and atomically replaces a whole object",
   { timeout: 30000 },
@@ -485,7 +549,15 @@ test(
     const network = new TestNetwork();
     const policy = archivePolicy();
     const store = new TestArchives();
-    const input = source(new Uint8Array(9 * 1024 ** 2 + 11).fill(19), "syntheticarchive3");
+    const original = source(new Uint8Array(9 * 1024 ** 2 + 11).fill(19), "syntheticarchive3");
+    const opens: Array<number | undefined> = [];
+    const input: ArchiveSource = {
+      ...original,
+      async open(options) {
+        opens.push(options.range?.offset);
+        return original.open(options);
+      },
+    };
     const sender = {
       ...config("i", ["j"]),
       proofs: policy.proofs,
@@ -513,7 +585,8 @@ test(
     });
     let held = false;
     store.afterReceive = async (metadata) => {
-      if (held || metadata.range.length !== 8 * 1024 ** 2) return;
+      // The first part has been acknowledged. Lose the response for the last part.
+      if (held || metadata.range.offset !== partBytes) return;
       held = true;
       reached();
       await new Promise<void>((resolve) =>
@@ -531,33 +604,35 @@ test(
     assert.ok(resumed);
     const result = await resumed.wait({ signal: AbortSignal.timeout(15000) });
     assert.equal(result.status, "completed", JSON.stringify(result));
+    assert.deepEqual(opens, [undefined, 0, partBytes, undefined, partBytes]);
     assert.equal(store.commits, 1);
     assert.equal(store.data.get(input.archive.id)?.info.sha256, (await input.describe()).sha256);
   },
 );
 
-test(
-  "a commit with an uncertain response is recovered without committing twice",
-  { timeout: 10000 },
-  async (t) => {
-    const { a, target, store } = await pair(t);
-    const original = store.commitStage.bind(store);
-    let uncertain = false;
-    store.commitStage = async (...args) => {
-      const result = await original(...args);
-      if (!uncertain) {
-        uncertain = true;
-        throw new Error("Simulated loss after durable commit");
-      }
-      return result;
-    };
-    const transfer = await a.archives.send(target.address, source(new Uint8Array(200_000).fill(7)));
-    const result = await transfer.wait({ signal: AbortSignal.timeout(8000) });
-    assert.equal(result.status, "completed", JSON.stringify(result));
-    assert.equal(store.commits, 1);
-    assert.ok(uncertain);
-  },
-);
+for (const size of [200_000, 2 * partBytes])
+  test(
+    `a ${size}-byte commit with an uncertain response is recovered without committing twice`,
+    { timeout: 10000 },
+    async (t) => {
+      const { a, target, store } = await pair(t);
+      const original = store.commitStage.bind(store);
+      let uncertain = false;
+      store.commitStage = async (...args) => {
+        const result = await original(...args);
+        if (!uncertain) {
+          uncertain = true;
+          throw new Error("Simulated loss after durable commit");
+        }
+        return result;
+      };
+      const transfer = await a.archives.send(target.address, source(new Uint8Array(size).fill(7)));
+      const result = await transfer.wait({ signal: AbortSignal.timeout(8000) });
+      assert.equal(result.status, "completed", JSON.stringify(result));
+      assert.equal(store.commits, 1);
+      assert.ok(uncertain);
+    },
+  );
 
 test(
   "archive creation, listing and deletion use signed control documents",

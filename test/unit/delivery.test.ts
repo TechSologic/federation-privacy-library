@@ -335,6 +335,176 @@ test("delivery responses cannot persist recipient route relationships", async ()
   }
 });
 
+test("due deliveries refill four slots and serialize each address through its status write", async () => {
+  const queue = new TestDeliveryQueue();
+  const recipients = ["a", "a", "b", "b", "c", "d", "e"];
+  for (const [i, recipient] of recipients.entries()) {
+    await queue.enqueue({
+      ...entry,
+      deliveryId: `synthetic_delivery_${i}`,
+      addressHash: recipient.repeat(64),
+      envelope: Uint8Array.of(i),
+    });
+  }
+  const gates = recipients.map(() => gate());
+  const started: number[] = [];
+  const engine = new FederationDeliveryCoordinator({
+    queue,
+    targetResolver: {
+      async resolveTargets() {
+        return [target];
+      },
+    },
+    transport: {
+      async deliver({ envelope }) {
+        const i = envelope[0];
+        started.push(i);
+        if (i !== 0) await gates[i].promise;
+        return i === 2 ? { status: "retry", retryReason: "busy" } : { status: "accepted" };
+      },
+    },
+    deliveryStatusSink: {
+      async setDeliveryStatus({ deliveryId }) {
+        if (deliveryId === "synthetic_delivery_0") await gates[0].promise;
+      },
+    },
+  });
+  const batch = engine.processDue({ now: 1000 });
+  try {
+    await nextTurn();
+    assert.deepEqual([...started], [0, 2, 4, 5]);
+    gates[2].release();
+    await nextTurn();
+    // Let a waiting address proceed before attempting the slow address again.
+    assert.deepEqual([...started], [0, 2, 4, 5, 6]);
+    gates[6].release();
+    await nextTurn();
+    assert.deepEqual([...started], [0, 2, 4, 5, 6, 3]);
+    gates[0].release();
+    await nextTurn();
+    assert.deepEqual([...started], [0, 2, 4, 5, 6, 3, 1]);
+  } finally {
+    for (const hold of gates) hold.release();
+  }
+  assert.deepEqual(await batch, {
+    attempted: 7,
+    accepted: 6,
+    queued: 1,
+    undeliverable: 0,
+    retryReasons: { busy: 1 },
+  });
+  assert.deepEqual([...queue.records.keys()], ["synthetic_delivery_2"]);
+});
+
+test("a slow Tor retry waits from failure and keeps its exact bytes while other addresses finish", async (t) => {
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  const queue = new TestDeliveryQueue();
+  await queue.enqueue(entry);
+  for (const recipient of "bcdef") {
+    await queue.enqueue({
+      ...entry,
+      deliveryId: `synthetic_delivery_${recipient}`,
+      addressHash: recipient.repeat(64),
+    });
+  }
+  const finish = gate();
+  let attempts = 0;
+  const engine = new FederationDeliveryCoordinator({
+    queue,
+    targetResolver: {
+      async resolveTargets() {
+        return [target];
+      },
+    },
+    transport: {
+      async deliver(input) {
+        if (input.addressHash === addressHash) {
+          assert.deepEqual(input.envelope, entry.envelope);
+          if (++attempts === 1) {
+            input.envelope.fill(0);
+            await finish.promise;
+            return { status: "retry", retryReason: "tor-unavailable", retryAfterMs: 30_000 };
+          }
+        }
+        return { status: "accepted" };
+      },
+    },
+  });
+  const batch = engine.processDue();
+  await nextTurn();
+  const pending = queue.records.size;
+  now += 90_000;
+  finish.release();
+  const summary = await batch;
+  assert.equal(queue.records.get(entry.deliveryId)?.nextAttemptAt, now + 30_000);
+  assert.equal(pending, 1);
+  assert.equal(summary.accepted, 5);
+  assert.equal(summary.queued, 1);
+  assert.deepEqual(await engine.processDue(), empty);
+  now += 30_000;
+  assert.equal((await engine.processDue()).accepted, 1);
+  assert.equal(attempts, 2);
+  assert.equal(queue.records.size, 0);
+});
+
+test("a failed delivery stops new work and drains other active receipts before rejection", async () => {
+  const queue = new TestDeliveryQueue();
+  for (const recipient of "abcde") {
+    await queue.enqueue({
+      ...entry,
+      deliveryId: `synthetic_delivery_${recipient}`,
+      addressHash: recipient.repeat(64),
+    });
+  }
+  const finish = gate();
+  let calls = 0;
+  const engine = coordinator(queue, async () => {
+    if (++calls === 1) throw new Error("send failed");
+    await finish.promise;
+    return { status: "accepted" };
+  });
+  let rejected = false;
+  const failure = assert.rejects(engine.processDue({ now: 1000 }), /send failed/).then(() => {
+    rejected = true;
+  });
+  await nextTurn();
+  const beforeDrain = { rejected, calls };
+  finish.release();
+  await failure;
+  assert.deepEqual(beforeDrain, { rejected: false, calls: 4 });
+  assert.equal(calls, 4);
+  assert.deepEqual([...queue.records.keys()], ["synthetic_delivery_a", "synthetic_delivery_e"]);
+});
+
+test("shutdown drains late custody without starting queued addresses or replaying an uncertain send", async () => {
+  const queue = new TestDeliveryQueue();
+  for (const recipient of "abcde") {
+    await queue.enqueue({
+      ...entry,
+      deliveryId: `synthetic_delivery_${recipient}`,
+      addressHash: recipient.repeat(64),
+    });
+  }
+  const finish = gate();
+  let calls = 0;
+  const engine = coordinator(queue, async () => {
+    const index = ++calls;
+    await finish.promise;
+    return index === 1 ? { status: "retry" } : { status: "accepted" };
+  });
+  const batch = engine.processDue();
+  await nextTurn();
+  assert.deepEqual(await engine.processDue(), empty);
+  const stop = engine.stopProcessing();
+  finish.release();
+  await stop;
+  assert.equal((await batch).accepted, 3);
+  await nextTurn();
+  assert.equal(calls, 4);
+  assert.deepEqual([...queue.records.keys()], ["synthetic_delivery_a", "synthetic_delivery_e"]);
+});
+
 test("overlapping delivery calls coalesce and shutdown drains active custody before restart", async () => {
   const queue = new TestDeliveryQueue();
   await queue.enqueue(entry);

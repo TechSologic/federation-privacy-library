@@ -179,10 +179,12 @@ replacement. Acknowledged parts and the upload identity are persisted. Parts
 remain invisible until completion atomically creates or replaces the whole
 object under the supplied revision condition. A separate signed-head commit can
 then authenticate metadata for the current object when required by policy.
-Uploads stream with backpressure. Computing the protocol-required MD5 and SHA-256
-values can reopen and scan the source; the library does not retain the whole
-archive in memory. MD5 is used only for wire-protocol compatibility; SHA-256
-checks encrypted object integrity.
+Uploads stream with backpressure. Each attempt checks the whole encrypted
+source and computes the digests of remaining parts in the same pass. The sender
+then reopens each unacknowledged range once for transmission, checking its
+length and SHA-256 as it streams. Only digests and ranges are retained for this
+calculation. MD5 serves wire compatibility and SHA-256 checks encrypted object
+integrity. After a restart the source must still support a full scan.
 
 An incoming multipart stream may have no whole-object digest until completion.
 The receiver stages bytes; the library then rereads staging and verifies length
@@ -313,6 +315,8 @@ override the built-in runtime's SOCKS connector.
   `undefined`; index reads alone never grant ownership. Expired or superseded
   claims must reject completion. Cancellation leaves durable intent recoverable.
   The library owns bounded DHT walks, placement and scheduling in both cases.
+  A publication batch processes up to two addresses at once. When one finishes,
+  the next eligible address can start immediately.
 - `storage.delivery` supplies durable ciphertext queue operations. One facade
   owns each adapter instance. A simple queue requires exclusive ownership of its
   backing queue; a distributed adapter must claim nominated work and keep its
@@ -354,8 +358,12 @@ These operations require host capabilities, while
 
 Resolution checks durable verified pins before querying the DHT. The library
 verifies the route signature and address commitment before inserting a pin, and
-uses only the winner of that insert. An invalid unpinned local record or peer
-reply does not stop the bounded walk from considering other peers. Unverified
+uses only the winner of that insert. Within one resolution, the library can
+reuse verification of an identical sealed standing route for the same address
+and validation commitment. A different winner, a finite expiry, or a clock
+rollback requires fresh verification. Each new resolution checks the pin again.
+An invalid unpinned local record or peer reply does not stop the bounded walk
+from considering other peers. Unverified
 routes are never pinned or contacted. Pin read/write failures propagate and
 prevent sending. A missing value produces
 no targets; an incomplete lookup yields an unavailable result. The built-in
@@ -365,6 +373,21 @@ restoring an older backup loses bindings learned since that snapshot. A pin does
 not override the receiving host's address expiry, deletion or admission policy.
 
 Delivery uses durable-before-send ordering and best-priority CSPRNG selection.
+Within one delivery batch, up to four distinct addresses can progress at once.
+The library preserves queue order for attempts to the same address through
+receipt and status writes. A waiting address gets a turn before the next
+attempt to a busy address. Retries remain subject to queue due times, so this
+does not guarantee arrival order. Providers must handle concurrent calls for
+different addresses. A provider that needs serial operation can return one
+record per batch. The next batch waits for all active operations to settle.
+
+Return a retry result for a temporary transport failure. By default the retry
+delay starts when the attempt finishes, even after a long Tor timeout.
+An explicit `processDue({ now })` supplies a fixed timestamp for the batch.
+If a provider throws, the batch stops taking new records and waits for active
+operations before propagating the failure. During shutdown an accepted send
+still records custody before the provider closes.
+
 The reference queue uses 96 counted attempts, bounded 15/30/60-second retry
 delays, 1,000 pending entries and 1,256 retained entries. Production queue
 providers must document their own bounded retention and retry policy. Lookup-unavailable/no-target rescheduling does not

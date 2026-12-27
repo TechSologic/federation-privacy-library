@@ -5,7 +5,7 @@ import {
   type FederationLookupValue,
   type ReceiveLookupTarget,
 } from "../protocol/lookupRecords.js";
-import { openAddressRouteAuthorization } from "../protocol/addressRoutes.js";
+import { createLookupVerifier } from "../protocol/lookup.js";
 import type { LookupPinStorage } from "../host/storage.js";
 import type {
   FederationDeliveryRoutingSink,
@@ -62,20 +62,19 @@ export class LookupFederationDeliveryTargetResolver implements FederationDeliver
       };
     }
     request.signal?.throwIfAborted();
+    const verify = createLookupVerifier(
+      addressHash,
+      expectedValidationFingerprint,
+      decodeLookupValue,
+    );
     const pinned = await this.pins.findPinnedValue(addressHash);
     if (pinned) {
-      const record = openAddressRouteAuthorization(decodeLookupValue(pinned.lookupValue), {
-        addressHash,
-        validationFingerprint: expectedValidationFingerprint,
-      });
+      const record = verify(pinned.lookupValue);
       return { status: "resolved", targets: toDeliveryTargets(record.targets) };
     }
     const resolved = await this.lookupProvider.resolve(addressHash, request.signal, (value) => {
       try {
-        openAddressRouteAuthorization(decodeLookupValue(value.lookupValue), {
-          addressHash,
-          validationFingerprint: expectedValidationFingerprint,
-        });
+        verify(value.lookupValue);
         return true;
       } catch {
         return false;
@@ -93,11 +92,7 @@ export class LookupFederationDeliveryTargetResolver implements FederationDeliver
     }
 
     try {
-      const decoded = decodeLookupValue(resolved.value.lookupValue);
-      openAddressRouteAuthorization(decoded, {
-        addressHash,
-        validationFingerprint: expectedValidationFingerprint,
-      });
+      verify(resolved.value.lookupValue);
     } catch {
       // Preserve fail-closed behavior for unusable or unauthorized records.
       // Provider failures occur outside this boundary and propagate.
@@ -107,10 +102,7 @@ export class LookupFederationDeliveryTargetResolver implements FederationDeliver
     // resolutions race, use only the binding that won the atomic insert.
     request.signal?.throwIfAborted();
     const winner = await this.pins.pinValue(resolved.value);
-    const record = openAddressRouteAuthorization(decodeLookupValue(winner.lookupValue), {
-      addressHash,
-      validationFingerprint: expectedValidationFingerprint,
-    });
+    const record = verify(winner.lookupValue);
     return { status: "resolved", targets: toDeliveryTargets(record.targets) };
   }
 }

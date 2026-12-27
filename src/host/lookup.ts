@@ -9,6 +9,7 @@ import {
 } from "../protocol/lookupRecords.js";
 import type { FederationLookupRpcClient } from "../protocol/lookupRpcClient.js";
 import type { LookupStorage, PublicationStorage, ClaimedPublicationStorage } from "./storage.js";
+import { runAddressBatch } from "./addressBatch.js";
 import { normalizeFederationLookupPeer, routingKeyToBytes } from "../protocol/lookupRouting.js";
 import { walkDht } from "../dht/iterativeLookup.js";
 import { publishDhtValue } from "../dht/publication.js";
@@ -16,7 +17,8 @@ import type { DhtContact } from "../dht/routingTable.js";
 import { DhtAdmission, DhtCapacityError } from "../dht/admission.js";
 import { DhtMaintenance, type DhtMaintenanceSummary } from "../dht/maintenance.js";
 const lookupWalkAdmission = new DhtAdmission(8);
-const publicationAdmission = new DhtAdmission(2);
+const publicationConcurrency = 2;
+const publicationAdmission = new DhtAdmission(publicationConcurrency);
 
 export interface FederationLookupCoordinatorOptions {
   localLookup: LookupStorage;
@@ -264,28 +266,25 @@ export class FederationLookupCoordinator {
       options,
     );
     const summary = { attempted: 0, succeeded: 0, queued: 0 };
-    for (let offset = 0; offset < due.length && !options.signal?.aborted; offset += 2) {
-      const completed = await Promise.allSettled(
-        due.slice(offset, offset + 2).map(async (record) => {
-          if (
-            this.publishQueue &&
-            !("claim" in this.publishQueue) &&
-            !(await this.localLookup.findOwnedValue(record.addressHash))
-          ) {
-            await this.publishQueue.remove(record.addressHash);
-            return;
-          }
-          const result = await this.publishLocalValue(record.addressHash, options);
-          summary.attempted += result.attempted;
-          summary.succeeded += result.succeeded;
-          summary.queued += result.queued;
-        }),
-      );
-      // A storage failure in one job must not let shutdown race another job's
-      // still-active sockets or database writes.
-      const failed = completed.find((result) => result.status === "rejected");
-      if (failed?.status === "rejected") throw failed.reason;
-    }
+    await runAddressBatch(
+      due,
+      publicationConcurrency,
+      () => options.signal?.aborted === true,
+      async (record) => {
+        if (
+          this.publishQueue &&
+          !("claim" in this.publishQueue) &&
+          !(await this.localLookup.findOwnedValue(record.addressHash))
+        ) {
+          await this.publishQueue.remove(record.addressHash);
+          return;
+        }
+        const result = await this.publishLocalValue(record.addressHash, options);
+        summary.attempted += result.attempted;
+        summary.succeeded += result.succeeded;
+        summary.queued += result.queued;
+      },
+    );
     return summary;
   }
 

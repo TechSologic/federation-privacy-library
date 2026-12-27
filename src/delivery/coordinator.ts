@@ -9,6 +9,7 @@ import {
   type FederationTransport,
 } from "./transport.js";
 import { randomInt } from "node:crypto";
+import { runAddressBatch } from "../host/addressBatch.js";
 import { notifyDeliveryObserver, type FederationDeliveryObserver } from "./observer.js";
 import {
   federationDeliveryPaths,
@@ -234,43 +235,44 @@ export class FederationDeliveryCoordinator {
     now?: number;
     limit?: number;
   }): Promise<FederationDeliveryProcessSummary> {
-    const now = options.now ?? Date.now();
+    // A slow onion can outlast its own backoff. Timestamp retry writes when the
+    // attempt settles, preserving an explicit clock supplied by the caller.
+    const now = () => options.now ?? Date.now();
     const limit = options.limit ?? this.maxRetryBatch;
-    const due = this.stopped ? [] : await this.queue.listDue(now, limit);
+    const due = this.stopped ? [] : await this.queue.listDue(now(), limit);
     let attempted = 0;
     let accepted = 0;
     let queued = 0;
     let undeliverable = 0;
     const retryReasons: Record<string, number> = {};
 
-    for (const record of due) {
-      if (this.stopped) break;
+    const processRecord = async (record: FederationQueuedDeliveryRecord) => {
       const targetResolution = normalizeTargetResolution(
         await this.targetResolver.resolveTargets({
           addressHash: record.addressHash,
           expectedValidationFingerprint: record.expectedValidationFingerprint,
         }),
       );
-      if (this.stopped) break;
+      if (this.stopped) return;
       if (targetResolution.status === "unavailable") {
         const retryReason = targetResolution.retryReason ?? "lookup-unavailable";
         incrementRetryReason(retryReasons, retryReason);
         await this.queue.markRetry({
           deliveryId: record.deliveryId,
-          now,
+          now: now(),
           retryDelayMs: targetResolution.retryDelayMs ?? 5_000,
           retryReason,
           countAttempt: false,
         });
         queued += 1;
-        continue;
+        return;
       }
       const targets = orderTargetsForAttempt(targetResolution.targets);
       if (targets.length === 0) {
         incrementRetryReason(retryReasons, "no-targets");
         const retry = await this.queue.markRetry({
           deliveryId: record.deliveryId,
-          now,
+          now: now(),
           retryReason: "no-targets",
         });
         if (retry.status === "undeliverable") {
@@ -278,15 +280,14 @@ export class FederationDeliveryCoordinator {
         } else {
           queued += 1;
         }
-        continue;
+        return;
       }
 
       let lastRetryAfterMs: number | undefined;
       let countAttempt = true;
       let lastRetryReason: string | undefined;
-      let delivered = false;
       for (const normalizedTarget of targets) {
-        if (this.stopped) break;
+        if (this.stopped) return;
         attempted += 1;
         const result = await this.transport.deliver({
           onionService: normalizedTarget.onionService,
@@ -298,10 +299,9 @@ export class FederationDeliveryCoordinator {
         if (result.status === "accepted") {
           this.applyPinnedTargetUpdate(record.addressHash, result);
           await this.queue.markAccepted({ deliveryId: record.deliveryId });
-          await this.setDeliveryStatus(record.deliveryId, "delivered", now);
+          await this.setDeliveryStatus(record.deliveryId, "delivered", now());
           accepted += 1;
-          delivered = true;
-          break;
+          return;
         }
         const retryReason = result.retryReason ?? "retry";
         lastRetryReason = retryReason;
@@ -311,13 +311,10 @@ export class FederationDeliveryCoordinator {
           lastRetryAfterMs = result.retryAfterMs;
         }
       }
-      if (delivered) {
-        continue;
-      }
-      if (this.stopped) break;
+      if (this.stopped) return;
       const retry = await this.queue.markRetry({
         deliveryId: record.deliveryId,
-        now,
+        now: now(),
         retryAfterMs: lastRetryAfterMs,
         retryReason: lastRetryReason,
         countAttempt,
@@ -329,7 +326,8 @@ export class FederationDeliveryCoordinator {
         await this.setDeliveryStatus(record.deliveryId, "queued", retry.updatedAt);
         queued += 1;
       }
-    }
+    };
+    await runAddressBatch(due, 4, () => this.stopped, processRecord);
 
     const summary = {
       attempted,

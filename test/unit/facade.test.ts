@@ -793,6 +793,52 @@ test("peer maintenance awaits asynchronous storage providers", async () => {
   }
 });
 
+test("publication refills a free slot while another claim is pending and stops on abort", async () => {
+  const due = [..."abcd"].map((c) => ({ addressHash: c.repeat(64) }));
+  const started: string[] = [];
+  const controller = new AbortController();
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let freeSlot!: () => void;
+  const second = new Promise<void>((resolve) => {
+    freeSlot = resolve;
+  });
+  const federation = createFederation({
+    storage: {
+      lookup: lookup(),
+      publications: {
+        async listDue() {
+          return due;
+        },
+        async requestRepair() {},
+        async claim(key) {
+          started.push(key[0]);
+          if (key === due[2].addressHash) controller.abort();
+          await (key === due[1].addressHash ? second : hold);
+          return undefined;
+        },
+      },
+    },
+    transport: { lookup: unavailable },
+  });
+  const batch = federation.addresses.processPublications({ signal: controller.signal });
+  try {
+    await tick();
+    assert.deepEqual(started, ["a", "b"]);
+    freeSlot();
+    await tick();
+    assert.deepEqual(started, ["a", "b", "c"]);
+  } finally {
+    freeSlot();
+    release();
+    await batch;
+    await federation.stop();
+  }
+  assert.deepEqual(started, ["a", "b", "c"]);
+});
+
 test("claimed publication uses its fenced snapshot and cannot complete a successor claim", async () => {
   let token = 0;
   let completed = 0;

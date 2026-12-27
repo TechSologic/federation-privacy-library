@@ -2,7 +2,7 @@ import { onion } from "../address.js";
 import { fail, integer } from "../errors.js";
 import { messagePath, legacyMessagePath } from "./messages.js";
 import { openAddressRouteAuthorization, type AddressRouteAuthorization } from "./addressRoutes.js";
-import { validateSealedReceiveLookupValue } from "./lookupRecords.js";
+import { validateLookupValueBytes, validateSealedReceiveLookupValue } from "./lookupRecords.js";
 
 export const gridPath = "/.well-known/unolock-grid/v1/";
 // A 16 KiB sealed value expands to ~22 KiB inside its base64url JSON envelope.
@@ -53,13 +53,26 @@ export function base64(value: unknown, maxBytes: number): Uint8Array {
 export function validateLookupEnvelope(encoded: string, addressHash: string): void {
   validateSealedReceiveLookupValue(json(base64(encoded, 16 * 1024)), addressHash);
 }
-export function decodeLookup(
-  encoded: string,
+/** Create once per resolution. A provider may return a different winning pin
+ * or reuse a mutable buffer, so retain only a private copy of verified bytes. */
+export function createLookupVerifier(
   addressHash: string,
   validationFingerprint: string,
-): LookupRecord {
-  return openAddressRouteAuthorization(json(base64(encoded, 16 * 1024)), {
-    addressHash,
-    validationFingerprint,
-  });
+  decode: (bytes: Uint8Array) => unknown,
+) {
+  let verified: { bytes: Buffer; record: LookupRecord; at: number } | undefined;
+  return (value: Uint8Array): LookupRecord => {
+    validateLookupValueBytes(value);
+    const now = Date.now();
+    if (verified && now >= verified.at && verified.bytes.equals(value)) return verified.record;
+    const bytes = Buffer.from(value);
+    const record = openAddressRouteAuthorization(decode(bytes), {
+      addressHash,
+      validationFingerprint,
+      now,
+    });
+    // Finite authorizations may expire across a storage await.
+    if (record.expiresAt === 0) verified = { bytes, record, at: now };
+    return record;
+  };
 }

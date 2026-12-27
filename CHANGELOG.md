@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## 0.1.0-beta.7
+
+- Process up to four destination addresses concurrently in a host delivery
+  batch, preserving per-address attempt order. Start retry delays at failure
+  after slow Tor connections unless the caller supplied an explicit timestamp.
+- Refill each of the two host publication slots as soon as it becomes available.
+- Reuse successful verification of identical sealed standing routes within a
+  single lookup, including checks of the durable pin winner.
+- Compute remaining multipart digests while scanning the whole encrypted source
+  and reopen each unacknowledged range once per upload attempt.
+
 ## 0.1.0-beta.6
 
 - Use `@noble/post-quantum` 0.8.0 to verify ML-DSA address route signatures.

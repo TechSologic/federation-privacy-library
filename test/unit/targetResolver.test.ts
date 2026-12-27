@@ -56,13 +56,14 @@ test("route signing bytes use ASCII order for equal priorities in every locale",
 
 function authorizedValue(
   targets: ReceiveLookupTarget[] = [fallback, target, { ...target, priority: 3 }],
+  expiresAt = Date.now() + 60_000,
 ): FederationDeliveryLookupResolution {
   const route: AddressRouteAuthorizationInput = {
     type: "unolock.receive.route.v1",
     recordKey: addressHash,
     targets,
     issuedAt: Date.now() - 1_000,
-    expiresAt: Date.now() + 60_000,
+    expiresAt,
     nonce: newAddressRouteNonce(),
     validationKey,
   };
@@ -106,6 +107,60 @@ class Cache implements FederationDeliveryRoutingCache {
     this.entries.set(hash, targets);
   }
 }
+
+test("a standing route is opened once per lookup across isolated candidate and pin snapshots", async (t) => {
+  const candidate = authorizedValue([target], 0);
+  const request = { addressHash, expectedValidationFingerprint: validationFingerprint };
+  const resolver = new LookupFederationDeliveryTargetResolver({
+    async resolve(_hash, _signal, accept) {
+      assert.equal(accept!(structuredClone(candidate.value!)), true);
+      return structuredClone(candidate);
+    },
+  });
+  const parse = t.mock.method(JSON, "parse");
+  const openings = () =>
+    parse.mock.calls.filter((call) => call.result?.type === "unolock.receive.route.v1").length;
+  assert.deepEqual(await resolver.resolveTargets(request), {
+    status: "resolved",
+    targets: [target],
+  });
+  assert.equal(openings(), 1);
+  await resolver.resolveTargets(request);
+  assert.equal(openings(), 2, "a subsequent lookup must verify its durable pin again");
+});
+
+test("changed pins and clock changes cannot reuse a prior route verification", async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const request = { addressHash, expectedValidationFingerprint: validationFingerprint };
+  for (const scenario of ["winner", "mutation", "expiry", "clock"]) {
+    const candidate = authorizedValue([target], scenario === "expiry" ? now + 1000 : 0);
+    const pins = new Cache();
+    pins.pinValue = async (value) => {
+      if (scenario === "winner") return authorizedValue([fallback], 0).value!;
+      if (scenario === "mutation") value.lookupValue.fill(0);
+      if (scenario === "expiry") now += 1000;
+      if (scenario === "clock") now -= 600_000;
+      return value;
+    };
+    const resolver = new Resolver(
+      {
+        async resolve() {
+          return candidate;
+        },
+      },
+      pins,
+    );
+    if (scenario === "winner") {
+      assert.deepEqual(await resolver.resolveTargets(request), {
+        status: "resolved",
+        targets: [fallback],
+      });
+    } else {
+      await assert.rejects(resolver.resolveTargets(request));
+    }
+  }
+});
 
 test("a verified pin survives resolver recreation and ignores a changed signed DHT route", async () => {
   const pins = new Cache();

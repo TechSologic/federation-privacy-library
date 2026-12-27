@@ -9,14 +9,16 @@ import { DhtAdmission } from "./dht/admission.js";
 import { fail, integer } from "./errors.js";
 import {
   base64,
-  decodeLookup,
+  createLookupVerifier,
   gridPath,
+  json,
   keyPath,
   object,
   replicaLeaseMs,
   type LookupRecord,
   validateLookupEnvelope,
 } from "./protocol/lookup.js";
+import { MAX_LOOKUP_VALUE_BYTES } from "./protocol/lookupRecords.js";
 
 interface Replica {
   encoded: string;
@@ -198,13 +200,15 @@ export class Discovery {
     signal: AbortSignal,
   ): Promise<{ resolved: ResolvedAddress; record: LookupRecord } | null> {
     const hash = identity.addressHash;
+    const verify = createLookupVerifier(hash, identity.validationFingerprint, json);
+    const verifyEncoded = (encoded: string) => verify(base64(encoded, MAX_LOOKUP_VALUE_BYTES));
     const pin = await this.state.get<Replica>("lookup-pin", hash);
     let value = pin?.value;
     if (!value) {
       const local = await this.findLocal(hash);
       if (local) {
         try {
-          decodeLookup(local.encoded, hash, identity.validationFingerprint);
+          verifyEncoded(local.encoded);
           value = local;
         } catch {
           signal.throwIfAborted();
@@ -242,7 +246,7 @@ export class Discovery {
               fail("invalid-data", "Expired lookup response");
             const candidate = { encoded: r.lookupValue, storedAt: r.storedAt };
             try {
-              decodeLookup(candidate.encoded, hash, identity.validationFingerprint);
+              verifyEncoded(candidate.encoded);
               return { contacts: [], value: candidate };
             } catch {
               bounded.throwIfAborted();
@@ -259,11 +263,11 @@ export class Discovery {
       value = result.value;
     }
     // Verify before committing. A replica alone is never a trusted pin.
-    decodeLookup(value.encoded, hash, identity.validationFingerprint);
     if (!pin) {
+      verifyEncoded(value.encoded);
       value = await this.pin("lookup-pin", hash, value);
     }
-    const record = decodeLookup(value.encoded, hash, identity.validationFingerprint);
+    const record = verifyEncoded(value.encoded);
     const cached = await this.state.get<PinnedKeys>("key-pin", hash);
     const result = (pinned: PinnedKeys) => ({
       record,
