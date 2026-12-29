@@ -11,6 +11,7 @@ import type { FederationLookupRpcClient } from "../protocol/lookupRpcClient.js";
 import type { LookupStorage, PublicationStorage, ClaimedPublicationStorage } from "./storage.js";
 import { runAddressBatch } from "./addressBatch.js";
 import { normalizeFederationLookupPeer, routingKeyToBytes } from "../protocol/lookupRouting.js";
+import { dhtPublicationTimeoutMs } from "../dht/deadlines.js";
 import { walkDht } from "../dht/iterativeLookup.js";
 import { publishDhtValue } from "../dht/publication.js";
 import type { DhtContact } from "../dht/routingTable.js";
@@ -226,7 +227,7 @@ export class FederationLookupCoordinator {
   ): Promise<FederationLookupPublishSummary> {
     const addressHash = value.addressHash;
     const signal = AbortSignal.any([
-      AbortSignal.timeout(45_000),
+      AbortSignal.timeout(dhtPublicationTimeoutMs),
       ...(options.signal ? [options.signal] : []),
     ]);
     const learned = await this.localLookup.findNode(addressHash);

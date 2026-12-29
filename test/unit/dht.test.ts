@@ -45,3 +45,41 @@ test("routing table does not replace a responsive incumbent on one failed probe"
   table.failed(first.id, 1000, 1003);
   assert.equal(table.closest(first.id, 1, 1003)[0].id, first.id);
 });
+
+test("a peer has 15 seconds to reply unless the walk or caller ends sooner", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const run = async (timeoutMs?: number, signal?: AbortSignal) => {
+    let peer!: AbortSignal;
+    const result = walkDht({
+      target: "f".repeat(64),
+      seeds: [{ id: "1".repeat(64), endpoint: "synthetic-peer" }],
+      timeoutMs,
+      signal,
+      async query(_peer, _key, bounded) {
+        peer = bounded;
+        await new Promise<void>((resolve) => bounded.addEventListener("abort", () => resolve()));
+        return { contacts: [], value: "late" };
+      },
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return { result, peer };
+  };
+
+  const normal = await run();
+  t.mock.timers.tick(14_999);
+  assert.equal(normal.peer.aborted, false);
+  t.mock.timers.tick(1);
+  assert.equal(normal.peer.aborted, true);
+  assert.equal((await normal.result).status, "unavailable");
+
+  const short = await run(5_000);
+  t.mock.timers.tick(5_000);
+  assert.equal(short.peer.aborted, true);
+  assert.equal((await short.result).status, "budget");
+
+  const caller = new AbortController();
+  const cancelled = await run(undefined, caller.signal);
+  caller.abort();
+  assert.equal(cancelled.peer.aborted, true);
+  assert.equal((await cancelled.result).status, "aborted");
+});

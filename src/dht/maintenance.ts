@@ -1,4 +1,5 @@
 // Adapted from UnoLock node; see NOTICE.md. SPDX-License-Identifier: AGPL-3.0-only
+import { dhtPeerTimeoutMs, dhtWalkTimeoutMs } from "./deadlines.js";
 import { walkDht } from "./iterativeLookup.js";
 import { dhtBucketIndex, dhtRefreshTarget, requireDhtId, type DhtContact } from "./routingTable.js";
 
@@ -100,7 +101,7 @@ export class DhtMaintenance {
           const startedAt = Date.now();
           remainingQueries--;
           try {
-            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+            const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(dhtPeerTimeoutMs)]);
             summary.probeCount++;
             await this.options.ping(peer, requestSignal);
             requestSignal.throwIfAborted();
@@ -120,7 +121,7 @@ export class DhtMaintenance {
         ...(await this.options.closest(target)),
         ...(await this.options.seeds(signal)),
       ];
-      const timeoutMs = Math.min(30_000, deadline - Date.now());
+      const timeoutMs = Math.min(dhtWalkTimeoutMs, deadline - Date.now());
       if (timeoutMs <= 0) break;
       const result = await walkDht({
         target,
@@ -129,7 +130,6 @@ export class DhtMaintenance {
         signal,
         maxQueries: remainingQueries,
         timeoutMs,
-        rpcTimeoutMs: Math.min(8_000, timeoutMs),
         query: async (peer, key, requestSignal) => {
           const startedAt = Date.now();
           try {

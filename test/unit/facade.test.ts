@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createFederation, FederationSubmissionError, protocol } from "../../src/index.js";
 import { TestDeliveryQueue } from "../delivery-queue.js";
@@ -914,5 +914,81 @@ test("claimed publication uses its fenced snapshot and cannot complete a success
   } finally {
     release();
     await Promise.all([first.stop(), second.stop()]);
+  }
+});
+
+function mockDhtClock(t: TestContext) {
+  // AbortSignal.timeout uses a native clock. Drive it and the walk timers together.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+}
+
+test("a slow maintenance ping does not count against a responsive peer", async (t) => {
+  mockDhtClock(t);
+  const store = lookup();
+  store.findPeersForMaintenance = () => [target];
+  const failed = t.mock.method(store, "recordPeerFailure");
+  const federation = createFederation({
+    storage: { lookup: store },
+    tor: { onionService: `http://${"d".repeat(56)}.onion` },
+    transport: {
+      lookup: {
+        async postJson(_peer, path, _body, signal) {
+          assert.ok(path.endsWith("/ping"));
+          await new Promise<void>((resolve) => setTimeout(resolve, 9_000));
+          signal?.throwIfAborted();
+          return { type: "unolock.grid.ping.response.v1", ok: true, checkedAt: 1 };
+        },
+      },
+    },
+  });
+  try {
+    const refresh = federation.addresses.refreshPeers();
+    await tick();
+    t.mock.timers.tick(9_000);
+    assert.equal((await refresh)?.promotedCount, 1);
+    assert.equal(failed.mock.callCount(), 0);
+  } finally {
+    await federation.stop();
+  }
+});
+
+test("slow Tor discovery and replica writes can finish a full eight-peer publication", async (t) => {
+  mockDhtClock(t);
+  const peers = [..."bcdefghi"].map((c) => ({ onionService: `http://${c.repeat(56)}.onion` }));
+  const federation = createFederation({
+    storage: { lookup: lookup() },
+    tor: { bootstrap: peers },
+    transport: {
+      lookup: {
+        async postJson(_peer, path, _body, signal) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 9_000));
+          signal?.throwIfAborted();
+          if (path.endsWith("/find-node"))
+            return { type: "unolock.grid.findNode.response.v1", peers: [] };
+          return {
+            type: "unolock.grid.putValue.response.v1",
+            stored: true,
+            addressHash: hash,
+            storedAt: 1,
+          };
+        },
+      },
+    },
+  });
+  try {
+    const publishing = federation.addresses.publishRecord(hash);
+    // Three placement batches followed by three write batches, 54 seconds total.
+    for (let batch = 0; batch < 6; batch++) {
+      await tick();
+      t.mock.timers.tick(9_000);
+    }
+    assert.deepEqual(await publishing, { attempted: 8, succeeded: 8, queued: 0 });
+  } finally {
+    await federation.stop();
   }
 });

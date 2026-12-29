@@ -20,7 +20,7 @@ memory adapter loses them on exit. See [fixed node addresses](../docs/using-libr
 With Node.js 22 or later, install the beta in your application's project:
 
 ```bash
-npm install --save-exact @techsologic/federation-privacy-library@0.1.0-beta.7
+npm install --save-exact @techsologic/federation-privacy-library@0.1.0-beta.8
 node node_modules/@techsologic/federation-privacy-library/scripts/run-example.mjs
 ```
 

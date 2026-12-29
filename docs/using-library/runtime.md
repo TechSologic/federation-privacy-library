@@ -259,6 +259,14 @@ or a missing head after an observed sequence.
   suspend the other queues. A peer receives a timeout response at the deadline;
   a non-cooperative handler continues to occupy one of the 16 admission slots
   until its adapter work actually settles.
+- DHT lookups and replica placement allow up to 15 seconds per peer within a
+  30-second walk. A peer query can include both `find-value` and `find-node`
+  under the same deadline. Host maintenance pings also allow 15 seconds.
+  Each replica write has up to 15 seconds. The overall publication limit is
+  75 seconds, allowing one walk and three batches of writes for eight replicas.
+  A shorter caller or transport deadline still applies. The built-in runtime
+  keeps an eight-second limit for best-effort candidate probes and remote
+  multipart cleanup.
 - The built-in connector bounds local proxy connection and method negotiation
   separately at five seconds each. Onion descriptor lookup and rendezvous may
   use the remaining request deadline, capped at 60 seconds for connection
@@ -314,7 +322,9 @@ override the built-in runtime's SOCKS connector.
   eligibility and retention. An inactive, missing or already claimed job returns
   `undefined`; index reads alone never grant ownership. Expired or superseded
   claims must reject completion. Cancellation leaves durable intent recoverable.
-  The library owns bounded DHT walks, placement and scheduling in both cases.
+  Allow time in the claim for the [publication limit](#limits) and storage
+  operations, including completion. The library owns bounded DHT walks,
+  placement and scheduling in both cases.
   A publication batch processes up to two addresses at once. When one finishes,
   the next eligible address can start immediately.
 - `storage.delivery` supplies durable ciphertext queue operations. One facade

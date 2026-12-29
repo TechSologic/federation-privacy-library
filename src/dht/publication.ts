@@ -1,4 +1,5 @@
 // Adapted from UnoLock node; see NOTICE.md. SPDX-License-Identifier: AGPL-3.0-only
+import { dhtPeerTimeoutMs, dhtPublicationTimeoutMs } from "./deadlines.js";
 import { walkDht, type DhtWalkOptions, type DhtWalkResult } from "./iterativeLookup.js";
 import type { DhtContact } from "./routingTable.js";
 
@@ -22,7 +23,7 @@ export async function publishDhtValue<T>(
   if (!Number.isSafeInteger(replicas) || replicas < 1 || replicas > (options.k ?? 20))
     throw new Error("Invalid DHT replica count");
   const signal = AbortSignal.any([
-    AbortSignal.timeout(45_000),
+    AbortSignal.timeout(dhtPublicationTimeoutMs),
     ...(options.signal ? [options.signal] : []),
   ]);
   const placement = await walkDht({ ...options, signal });
@@ -40,7 +41,7 @@ export async function publishDhtValue<T>(
       batch.map(async (contact) => {
         attempted++;
         try {
-          const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+          const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(dhtPeerTimeoutMs)]);
           await options.put(contact, options.value, requestSignal);
           requestSignal.throwIfAborted();
           succeeded++;

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.0-beta.8
+
+- Allow 15 seconds for DHT peer queries, host maintenance pings and replica
+  writes. Keep the 30-second lookup limit and allow 75 seconds for publication
+  across placement and replica batches. Shorter caller deadlines still apply.
+
 ## 0.1.0-beta.7
 
 - Process up to four destination addresses concurrently in a host delivery

@@ -1,4 +1,5 @@
 // Adapted from UnoLock node; see NOTICE.md. SPDX-License-Identifier: AGPL-3.0-only
+import { dhtPeerTimeoutMs, dhtWalkTimeoutMs } from "./deadlines.js";
 import {
   compareDhtDistance,
   dhtBucketSize,
@@ -42,8 +43,12 @@ export async function walkDht<T>(options: DhtWalkOptions<T>): Promise<DhtWalkRes
   const alpha = limit(options.alpha ?? 3, 1, 16);
   const maxQueries = limit(options.maxQueries ?? 128, k, 1024);
   const maxCandidates = limit(options.maxCandidates ?? 512, k, 4096);
-  const timeoutMs = limit(options.timeoutMs ?? 30_000, 1, 120_000);
-  const rpcTimeoutMs = limit(options.rpcTimeoutMs ?? 8_000, 1, timeoutMs);
+  const timeoutMs = limit(options.timeoutMs ?? dhtWalkTimeoutMs, 1, 120_000);
+  const rpcTimeoutMs = limit(
+    options.rpcTimeoutMs ?? Math.min(dhtPeerTimeoutMs, timeoutMs),
+    1,
+    timeoutMs,
+  );
   const controller = new AbortController();
   const abort = (): void => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true });
